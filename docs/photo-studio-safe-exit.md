@@ -44,3 +44,6 @@ on disk if the hook reports success. [GDK result layout](https://github.com/micr
 - Compare idle frametimes against v0.7.1 on the same hardware and settings.
 
 CI checks compilation, packaging, and software tests without running the title.
+The D3D12 readback test clears a WARP render target and verifies the mapped
+pixels after a real fence when WARP is available on the runner. The ZIP and
+its SHA-256 sidecar are accompanied by the exact source commit and build ID.

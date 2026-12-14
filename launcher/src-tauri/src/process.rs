@@ -3042,6 +3042,29 @@ mod tests {
     }
 
     #[test]
+    fn play_only_forwards_the_optional_photo_destination_when_capture_is_enabled() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let mut cfg = shader_config(root);
+        let photos = root.join("custom photos");
+        cfg.paths.photos_dir = photos.clone();
+        let play = |cfg: &Config| prepare_command(cfg, root, Kind::Play).unwrap();
+        assert_eq!(child_env(&play(&cfg), "LARP_PHOTO_STUDIO"), None);
+        assert_eq!(child_env(&play(&cfg), "LARP_PHOTOS_DIR"), None);
+        cfg.launch.photo_studio = true;
+        let command = play(&cfg);
+        assert_eq!(child_env(&command, "LARP_PHOTO_STUDIO"), Some(std::ffi::OsStr::new("1")));
+        assert_eq!(child_env(&command, "LARP_PHOTOS_DIR"), Some(photos.as_os_str()));
+        assert!(!photos.exists());
+        let shaders = prepare_command(&cfg, root, Kind::Shaders).unwrap();
+        assert_eq!(child_env(&shaders, "LARP_PHOTOS_DIR"), None);
+        cfg.paths.photos_dir.clear();
+        assert_eq!(child_env(&play(&cfg), "LARP_PHOTOS_DIR"), None);
+        cfg.paths.photos_dir = PathBuf::from("relative");
+        assert!(prepare_command(&cfg, root, Kind::Play).is_err());
+    }
+
+    #[test]
     fn shader_preparation_forwards_the_profile_without_creating_it() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();

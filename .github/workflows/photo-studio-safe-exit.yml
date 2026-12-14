@@ -58,7 +58,13 @@ jobs:
           $original = (Get-Content dist\SHA256SUMS.txt | Select-String '  vodka-win64.zip$').Line.Split(' ')[0]
           if ($hash -ne $original) { throw 'Packaged ZIP hash disagrees with upstream build metadata.' }
           "$hash  $zip" | Set-Content -Encoding ascii "experimental\$zip.sha256"
-          Get-Content "experimental\$zip.sha256" >> $env:GITHUB_STEP_SUMMARY
+          $encoding = [Text.Encoding]::GetEncoding(28591)
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path dist\vodka-win64\vodka.exe).Path)
+          $match = [regex]::Match($encoding.GetString($bytes), "VODKA-BUILD-ID:($($commit.Substring(0, 12))-[0-9]{14});")
+          if (-not $match.Success) { throw 'Packaged executable has no matching build ID.' }
+          @("Source commit: $commit", "Build ID: $($match.Groups[1].Value)", "SHA-256: $hash") |
+            Set-Content -Encoding ascii experimental\BUILD.txt
+          Get-Content experimental\BUILD.txt | Add-Content -Encoding utf8 -Path $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
         with:
           name: photo-studio-win64
@@ -92,7 +98,7 @@ jobs:
           fi
           notes="$(mktemp)"
           {
-            echo "Source and build commit: `$GITHUB_SHA`"
+            cat experimental/BUILD.txt
             echo
             echo "Windows checks: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo

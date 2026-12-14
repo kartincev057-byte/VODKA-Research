@@ -1,6 +1,7 @@
 //! Single on-demand Photo Studio readback, independent of diagnostic captures.
 
 use std::{
+    cell::Cell,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     os::windows::ffi::OsStrExt,
@@ -60,6 +61,17 @@ pub(crate) struct Readback {
     pub bgra: bool,
 }
 
+thread_local! {
+    static TITLE_PRESENTER: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Mark entry before any callbacks on the title's presentation thread.
+pub(crate) fn enter_present() {
+    if enabled() {
+        TITLE_PRESENTER.set(true);
+    }
+}
+
 struct Busy;
 impl Drop for Busy {
     fn drop(&mut self) {
@@ -96,7 +108,7 @@ pub fn take() -> Result<String, PhotoError> {
     if !enabled() || presenter == 0 || window == 0 {
         return Err(PhotoError::Unsupported);
     }
-    if caller == presenter || caller == window {
+    if TITLE_PRESENTER.get() || caller == presenter || caller == window {
         return Err(PhotoError::Busy);
     }
     if BUSY
@@ -125,13 +137,13 @@ pub fn take() -> Result<String, PhotoError> {
     std::thread::Builder::new()
         .name("photo studio".into())
         .spawn(move || {
-            let _busy = busy;
             let result = (|| {
                 let frame = scene
                     .recv_timeout((sent + FRAME_WAIT).saturating_duration_since(Instant::now()))
                     .map_err(channel_error)??;
                 write_photo(frame, deadline)
             })();
+            drop(busy);
             let _ = send.try_send(result);
         })
         .map_err(|e| {
@@ -245,6 +257,32 @@ fn write_photo(frame: Readback, deadline: Instant) -> Result<String, PhotoError>
         ..
     } = frame;
     let f = footprint.Footprint;
+    let raw = map_completed(&buffer, footprint, bgra)?;
+    // SAFETY: this is still the device that owns the readback.
+    unsafe { device.GetDeviceRemovedReason() }.map_err(|_| PhotoError::Device)?;
+    drop(buffer);
+    check_deadline(deadline)?;
+    let png = encode(f.Width, f.Height, &raw)?;
+    let dir = photo_dir().map_err(|e| {
+        tracing::warn!(%e, "photo studio: invalid destination");
+        PhotoError::Output
+    })?;
+    let id = local_id();
+    save(&dir, &id, &png, || check_deadline(deadline)).inspect_err(|e| {
+        tracing::warn!(path = %dir.display(), ?e, "photo studio: output failed");
+    })?;
+    tracing::info!(path = %dir.join(format!("{id}.png")).display(), width = f.Width, height = f.Height,
+        "photo studio: PNG committed");
+    Ok(id)
+}
+
+/// The caller must observe completion of the copy before calling this.
+fn map_completed(
+    buffer: &ID3D12Resource,
+    footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
+    bgra: bool,
+) -> Result<Vec<u8>, PhotoError> {
+    let f = footprint.Footprint;
     let pitch = f.RowPitch as usize;
     let len = row_extent(f.Width, f.Height, pitch).ok_or(PhotoError::Device)?;
     let offset = usize::try_from(footprint.Offset).map_err(|_| PhotoError::Device)?;
@@ -269,23 +307,7 @@ fn write_photo(frame: Readback, deadline: Instant) -> Result<String, PhotoError>
     };
     // SAFETY: balances Map; the CPU did not modify the resource.
     unsafe { buffer.Unmap(0, Some(&D3D12_RANGE { Begin: 0, End: 0 })) };
-    // SAFETY: this is still the device that owns the readback.
-    unsafe { device.GetDeviceRemovedReason() }.map_err(|_| PhotoError::Device)?;
-    drop(buffer);
-    let raw = raw?;
-    check_deadline(deadline)?;
-    let png = encode(f.Width, f.Height, &raw)?;
-    let dir = photo_dir().map_err(|e| {
-        tracing::warn!(%e, "photo studio: invalid destination");
-        PhotoError::Output
-    })?;
-    let id = local_id();
-    save(&dir, &id, &png, || check_deadline(deadline)).inspect_err(|e| {
-        tracing::warn!(path = %dir.display(), ?e, "photo studio: output failed");
-    })?;
-    tracing::info!(path = %dir.join(format!("{id}.png")).display(), width = f.Width, height = f.Height,
-        "photo studio: PNG committed");
-    Ok(id)
+    raw
 }
 
 fn row_extent(width: u32, height: u32, pitch: usize) -> Option<usize> {
@@ -293,9 +315,10 @@ fn row_extent(width: u32, height: u32, pitch: usize) -> Option<usize> {
         return None;
     }
     let row = width as usize * 4;
-    (row <= pitch)
-        .then(|| (height as usize - 1).checked_mul(pitch)?.checked_add(row))
-        .flatten()
+    if row > pitch {
+        return None;
+    }
+    (height as usize - 1).checked_mul(pitch)?.checked_add(row)
 }
 
 fn rgb_rows(width: u32, height: u32, pitch: usize, bgra: bool, bytes: &[u8]) -> Option<Vec<u8>> {
@@ -469,5 +492,104 @@ mod tests {
         assert!(save(&path.join("one.png"), "two", &png, || Ok(())).is_err());
         assert_ne!(local_id(), local_id());
         fs::remove_dir_all(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod warp {
+    use super::*;
+    use windows::Win32::Graphics::{
+        Direct3D::D3D_FEATURE_LEVEL_11_0,
+        Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory4},
+    };
+    use windows::core::Interface;
+
+    #[test]
+    fn rgba_scene_copy_and_mapping_agree_on_warp() {
+        // SAFETY: the texture, descriptor, allocator and list live until
+        // their fence completes. The CPU maps the readback only afterward.
+        unsafe {
+            let Ok(adapter) = CreateDXGIFactory1::<IDXGIFactory4>()
+                .and_then(|f| f.EnumWarpAdapter::<IDXGIAdapter>())
+            else {
+                eprintln!("no WARP adapter: skipped");
+                return;
+            };
+            let mut device: Option<ID3D12Device> = None;
+            if D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_11_0, &mut device).is_err() {
+                eprintln!("no D3D12 WARP device: skipped");
+                return;
+            }
+            let device = device.unwrap();
+            let kind = D3D12_COMMAND_LIST_TYPE_DIRECT;
+            let queue: ID3D12CommandQueue = device
+                .CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
+                    Type: kind,
+                    ..Default::default()
+                })
+                .unwrap();
+            let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(kind).unwrap();
+            let list: ID3D12GraphicsCommandList =
+                device.CreateCommandList(0, kind, &allocator, None).unwrap();
+            let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap();
+            let views: ID3D12DescriptorHeap = device
+                .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                    Type: D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
+                    NumDescriptors: 1,
+                    ..Default::default()
+                })
+                .unwrap();
+            let desc = D3D12_RESOURCE_DESC {
+                Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                Width: 3,
+                Height: 2,
+                DepthOrArraySize: 1,
+                MipLevels: 1,
+                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                ..Default::default()
+            };
+            let mut texture: Option<ID3D12Resource> = None;
+            device
+                .CreateCommittedResource(
+                    &D3D12_HEAP_PROPERTIES {
+                        Type: D3D12_HEAP_TYPE_DEFAULT,
+                        ..Default::default()
+                    },
+                    D3D12_HEAP_FLAG_NONE,
+                    &desc,
+                    D3D12_RESOURCE_STATE_RENDER_TARGET,
+                    None,
+                    &mut texture,
+                )
+                .unwrap();
+            let texture = texture.unwrap();
+            let rtv = views.GetCPUDescriptorHandleForHeapStart();
+            device.CreateRenderTargetView(&texture, None, rtv);
+            list.ClearRenderTargetView(rtv, &[1.0, 0.0, 0.0, 1.0], None);
+            list.ResourceBarrier(&[crate::host::transition(
+                &texture,
+                D3D12_RESOURCE_STATE_RENDER_TARGET,
+                D3D12_RESOURCE_STATE_COPY_SOURCE,
+            )]);
+            let (buffer, footprint) = super::super::read_back(&device, &list, &texture).unwrap();
+            list.Close().unwrap();
+            queue.ExecuteCommandLists(&[Some(list.cast::<ID3D12CommandList>().unwrap())]);
+            queue.Signal(&fence, 1).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while fence.GetCompletedValue() < 1 {
+                assert!(Instant::now() < deadline, "WARP copy did not complete");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            device.GetDeviceRemovedReason().unwrap();
+            assert!(footprint.Footprint.RowPitch > 12);
+            let rgb = map_completed(&buffer, footprint, false).unwrap();
+            let row = [0, 255, 0, 0, 255, 0, 0, 255, 0, 0];
+            assert_eq!(rgb, [row, row].concat());
+        }
     }
 }
