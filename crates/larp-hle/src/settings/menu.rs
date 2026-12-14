@@ -5,6 +5,7 @@
 //! while open and through release of the closing press. Other held inputs
 //! can delay handoff only briefly. Drawn by `larp_gpu::overlay`.
 
+mod exit;
 mod fov;
 
 use std::time::{Duration, Instant};
@@ -62,7 +63,8 @@ const EFFECT_ROWS: usize = 2;
 
 const PAGES: [Page; 2] = [Page::Picture, Page::Untested];
 const CONTROLS_PAGE: usize = 2;
-const PAGE_COUNT: usize = 3;
+const EXIT_PAGE: usize = 3;
+const PAGE_COUNT: usize = 4;
 
 const AIM_SENS_STEPS: &[f32] = &[
     0.0004, 0.0006, 0.0008, 0.0010, 0.0012, 0.0015, 0.0018, 0.0022, 0.0026, 0.0030, 0.0040, 0.0050,
@@ -141,6 +143,7 @@ struct CloseHold {
 #[derive(Default)]
 pub(super) struct Menu {
     open: bool,
+    exit: exit::Choice,
     page: usize,
     /// Per page: the option the cursor is on and the first one shown.
     cursor: [usize; PAGE_COUNT],
@@ -365,6 +368,7 @@ fn close_with(s: &mut State, sources: u32) {
     s.menu.slider = None;
     mnk::set_capturing_rebind(false);
     s.menu.open = false;
+    s.menu.exit = exit::Choice::Action;
     s.menu.edit = None;
     s.menu.rebind = None;
     s.menu.repeat = None;
@@ -600,6 +604,10 @@ fn act_on_controls(s: &mut State, act: u32) {
 
 fn act_on(s: &mut State, act: u32) {
     let page = s.menu.page;
+    if page == EXIT_PAGE {
+        exit::act_on(s, act);
+        return;
+    }
     if page == CONTROLS_PAGE {
         act_on_controls(s, act);
         return;
@@ -751,15 +759,16 @@ fn when_text(when: When) -> (&'static str, Tone) {
 
 fn title_bar(page: usize) -> Row {
     let mut title = vec![span(1, "Settings", Tone::Heading)];
-    let mut column = 42;
-    for (i, name) in ["Picture", "Untested", "Controls"].iter().enumerate() {
+    let mut column = 34;
+    let exit = if exit::russian() { "ВЫХОД" } else { "Exit" };
+    for (i, name) in ["Picture", "Untested", "Controls", exit].iter().enumerate() {
         let tone = if i == page { Tone::Value } else { Tone::Dim };
         let text = if i == page {
             format!("[{name}]")
         } else {
             format!(" {name} ")
         };
-        let width = text.len() as u16 + 1;
+        let width = text.chars().count() as u16 + 1;
         title.push(span(column, text, tone));
         column += width;
     }
@@ -947,6 +956,10 @@ fn show_controls(s: &State) {
 fn show(s: &mut State) {
     let page = s.menu.page;
     let mut previous = s.menu.slider.take();
+    if page == EXIT_PAGE {
+        exit::show(s.menu.exit);
+        return;
+    }
     if page == CONTROLS_PAGE {
         show_controls(s);
         return;
