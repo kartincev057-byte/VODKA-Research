@@ -228,6 +228,7 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
     if ENDING.swap(true, Ordering::SeqCst) {
         return;
     }
+    larp_gpu::capture::photo::stop();
     let suspend = routines().clone();
     tracing::info!(routines = suspend.len(), "title: suspending ({why})");
     // Whoever comes first (the routines or the deadline) runs `then`; the

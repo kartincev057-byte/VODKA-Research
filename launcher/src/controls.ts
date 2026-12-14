@@ -47,6 +47,13 @@ export const pathFields: PathFieldMeta[] = [
     help: 'Compiled shaders and pipeline cache',
   },
   {
+    key: 'photosDir',
+    label: 'Photos Folder',
+    shortLabel: 'Photos',
+    optional: true,
+    help: 'Leave blank to save PNGs in the data directory under photos.',
+  },
+  {
     key: 'bindings',
     label: 'Mouse & Keyboard Bindings',
     shortLabel: 'Bindings',
@@ -175,6 +182,12 @@ export const launchFields: LaunchFieldMeta[] = [
     key: 'vsync',
     label: 'VSync',
     description: 'Prevents screen tearing but can add input delay.',
+    control: 'toggle',
+  },
+  {
+    key: 'photoStudio',
+    label: 'Photo Studio capture (experimental)',
+    description: 'Enables SDR PNG capture from the in-game Photo Studio button.',
     control: 'toggle',
   },
   {
@@ -503,8 +516,8 @@ export const upscalingTabFields: string[] = [
 ]
 
 /** Game & everyday paths tab (launch preference + core user directories). */
-export const gameTabLaunchFields: string[] = ['gameLanguage', 'autoMinimize', 'skipIntro', 'weatherFix']
-export const gameTabPathKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir', 'bindings']
+export const gameTabLaunchFields: string[] = ['gameLanguage', 'photoStudio', 'autoMinimize', 'skipIntro', 'weatherFix']
+export const gameTabPathKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir', 'photosDir', 'bindings']
 
 /** Advanced tuning fields moved cleanly out of everyday tabs. */
 export const advancedEngineFields: string[] = [

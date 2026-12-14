@@ -335,6 +335,8 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_CACHE_DIR",
     "LARP_SHADER_REPLACE",
     "LARP_DATA_DIR",
+    "LARP_PHOTOS_DIR",
+    "LARP_PHOTO_STUDIO",
     "LARP_DLSS_PATH",
     "LARP_FSR_PATH",
     "LARP_XESS_PATH",
@@ -474,6 +476,12 @@ fn prepare_command_for_adapter(
         }
         let data = config::data_dir(&paths.data_dir)?;
         child.env("LARP_DATA_DIR", data);
+        if launch.photo_studio {
+            child.env("LARP_PHOTO_STUDIO", "1");
+            if !paths.photos_dir.as_os_str().is_empty() {
+                child.env("LARP_PHOTOS_DIR", config::writable_dir(&paths.photos_dir)?);
+            }
+        }
         let bindings_file = if saved_bindings {
             Some(paths.bindings.clone())
         } else {

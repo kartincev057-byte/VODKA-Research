@@ -591,6 +591,20 @@ fn open_cache(path: PathBuf) -> Reply<()> {
     })())
 }
 
+#[tauri::command]
+fn open_photos(state: State<'_, Launcher>, path: PathBuf, data: PathBuf) -> Reply<()> {
+    reply((|| {
+        let _settings = settings_write(&state.settings_io).map_err(anyhow::Error::msg)?;
+        let dir = config::writable_dir(&if path.as_os_str().is_empty() {
+            config::data_dir(&data)?.join("photos")
+        } else {
+            path
+        })?;
+        fs::create_dir_all(&dir).context("Creating the photos folder")?;
+        open_directory(&dir)
+    })())
+}
+
 #[test]
 fn open_cache_rejects_missing_or_relative_paths_without_creating_them() {
     let temp = tempfile::tempdir().unwrap();
@@ -702,6 +716,7 @@ fn main() {
             install_update,
             open_logs,
             open_cache,
+            open_photos,
             list_mods,
             check_mods_dir,
             toggle_mod,

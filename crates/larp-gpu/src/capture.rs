@@ -6,6 +6,8 @@
 //! `LARP_DUMP_TARGETS` set, and for a frame asked for on demand
 //! ([`key`], F7; or a file named `now` in the folder).
 
+pub mod photo;
+
 use std::path::PathBuf;
 
 use windows::Win32::Graphics::Direct3D12::*;

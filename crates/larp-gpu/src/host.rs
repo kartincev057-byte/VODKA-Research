@@ -15810,6 +15810,25 @@ impl Host {
                 }
             }
         }
+        crate::capture::photo::present(p.hwnd, frame, || {
+            use crate::capture::photo::{self, PhotoError, Readback};
+            let bgra = photo::format(&desc, format)?;
+            let list = self.new_list().map_err(|_| PhotoError::Device)?;
+            list.note_gpu_work();
+            let (read, restore) = crate::barriers::bracket(shown, crate::barriers::ACCESS_COPY_SOURCE);
+            crate::barriers::record_textures(&list.list, &read);
+            let copied = crate::capture::read_back(&self.device, &list.list, texture);
+            crate::barriers::record_textures(&list.list, &restore);
+            list.close();
+            let (buffer, footprint) = copied.ok_or(PhotoError::Device)?;
+            list.hold(Box::new((texture.clone(), buffer.clone())));
+            let submission = self.execute_own(&list);
+            retire(list);
+            if submission == 0 {
+                return Err(PhotoError::Device);
+            }
+            Ok(Readback { device: self.device.clone(), buffer, footprint, submission, bgra })
+        });
         // Frame generation shows the frame itself, behind the frames it
         // generates before it, unless the frame is read back at once.
         let read_now = crate::capture::wanted(frame) || crate::capture::listed(frame);

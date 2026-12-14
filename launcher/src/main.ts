@@ -178,6 +178,7 @@ let pathStates: Record<keyof Paths, PathCheckState> = {
   bindings: { state: 'optional', detail: 'Optional' },
   shaderReplace: { state: 'optional', detail: 'Auto' },
   modsDir: { state: 'optional', detail: 'Optional' },
+  photosDir: { state: 'optional', detail: 'Optional' },
 }
 type NoticeAction = { label: string; action: string; primary?: boolean }
 let notice: { text: string; error: boolean; actions?: NoticeAction[] } | undefined
@@ -1712,6 +1713,7 @@ function renderPathSettingRow(key: keyof Paths): string {
           value="${esc(val)}" placeholder="${tx(field.help)}" title="${esc(val)}">
         ${clearBtn}
         ${field.key === 'cacheDir' ? `<button type="button" class="btn sm" id="open-cache" data-action="open-cache">${tx('Open shader cache')}</button>` : ''}
+        ${field.key === 'photosDir' ? `<button type="button" class="btn sm" data-action="open-photos">${tx('Open Photos')}</button>` : ''}
         <button type="button" class="btn sm" id="browse-${field.key}" data-pick="${field.key}">${icons.folder}<span>${tx('Browse')}</span></button>
       </div>
     </div>`
@@ -3110,7 +3112,7 @@ function wireConsoleScroll(): void {
  * ============================================================================ */
 
 async function refreshReady(): Promise<void> {
-  const allKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir', 'bindings', 'shaderReplace']
+  const allKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir', 'photosDir', 'bindings', 'shaderReplace']
   const snapshot = allKeys.map(k => config.paths[k])
 
   const results = await Promise.allSettled(
@@ -4070,6 +4072,12 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       await invoke<void>('open_cache', { path: config.paths.cacheDir })
       break
     }
+    case 'open-photos':
+      if (updateInstalling) return
+      await flushPendingWrites()
+      if (updateInstalling || triggerBtn?.isConnected === false) return
+      await invoke<void>('open_photos', { path: config.paths.photosDir, data: config.paths.dataDir })
+      break
     case 'open-logs':
       await invoke<void>('open_logs')
       break

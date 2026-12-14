@@ -32,6 +32,7 @@ export interface Paths {
   bindings: string
   shaderReplace: string
   modsDir: string
+  photosDir: string
 }
 
 export interface LaunchOptions {
@@ -54,6 +55,7 @@ export interface LaunchOptions {
   hidePipelineBanner: boolean
   autoMinimize: boolean
   gameLanguage: string
+  photoStudio: boolean
   ultrawide: boolean
   disableNativeMods: boolean
   allowTearing: boolean

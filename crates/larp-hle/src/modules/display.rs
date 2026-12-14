@@ -133,13 +133,77 @@ fn last_error() -> HRESULT {
     (0x8007_0000 | (code & 0xffff)) as i32
 }
 
-// shortcut: screenshots fail as if capture were unavailable. Taking one needs
-// a hook in the GPU side: the last presented frame read back as BGRA8 (size,
-// row pitch, bytes) on request, e.g. `larp_gpu::last_frame() ->
-// Option<Frame>`, copied from the back buffer after `PresentX`.
-extern "system" fn take_screenshot(_: This, _user: *const c_void, _result: *mut c_void) -> HRESULT {
-    tracing::debug!("screenshot: not taken");
-    NOT_SUPPORTED
+// XAppCaptureTakeScreenshotResult, from Microsoft's GDK native interop:
+// https://github.com/microsoft/XBOX-GDK-dotnet/blob/fccd82187d24384f166a0a843b2a9f9043eafc1e/src/GDK.Net/Interop/NativeTypes.Capture.cs
+#[repr(C)]
+struct ScreenshotResult {
+    local_id: [u8; 250],
+    format_flags: u16,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<ScreenshotResult>() == 252);
+    assert!(std::mem::align_of::<ScreenshotResult>() == 2);
+    assert!(std::mem::offset_of!(ScreenshotResult, format_flags) == 250);
+};
+
+fn screenshot(result: *mut ScreenshotResult, take: impl FnOnce() -> Result<String, larp_gpu::capture::photo::PhotoError>) -> HRESULT {
+    use larp_gpu::capture::photo::PhotoError;
+    if result.is_null() {
+        return 0x8000_4003_u32 as i32; // E_POINTER
+    }
+    if !result.is_aligned() {
+        return 0x8007_0057_u32 as i32; // E_INVALIDARG
+    }
+    let id = match take() {
+        Ok(id) => id,
+        Err(e) => {
+            tracing::warn!(?e, "photo studio: screenshot failed");
+            return match e {
+                PhotoError::Unsupported => NOT_SUPPORTED,
+                PhotoError::Busy => 0x8007_00AA_u32 as i32, // ERROR_BUSY
+                PhotoError::Timeout => 0x8007_05B4_u32 as i32, // ERROR_TIMEOUT
+                PhotoError::Stopping => 0x8007_045B_u32 as i32, // ERROR_SHUTDOWN_IN_PROGRESS
+                PhotoError::Device | PhotoError::Output => 0x8000_4005_u32 as i32, // E_FAIL
+            };
+        }
+    };
+    let mut output = ScreenshotResult { local_id: [0; 250], format_flags: 1 }; // SDR
+    if id.is_empty() || id.len() >= output.local_id.len() || !id.is_ascii() || id.contains('\0') {
+        return 0x8000_4005_u32 as i32;
+    }
+    output.local_id[..id.len()].copy_from_slice(id.as_bytes());
+    // SAFETY: slot 0x28 has the public call shape; the enabled experiment
+    // writes precisely the GDK out struct, and only after a committed PNG.
+    unsafe { result.write(output) };
+    0
+}
+
+extern "system" fn take_screenshot(_: This, _user: *const c_void, result: *mut c_void) -> HRESULT {
+    screenshot(result.cast(), larp_gpu::capture::photo::take)
+}
+
+#[cfg(test)]
+mod photo_tests {
+    use super::*;
+    use larp_gpu::capture::photo::PhotoError;
+
+    #[test]
+    fn result_matches_gdk_out_storage_and_failed_calls_leave_it_untouched() {
+        assert_ne!(screenshot(std::ptr::null_mut(), || unreachable!()), 0);
+        #[repr(align(2))]
+        struct Storage([u8; 256]);
+        let mut storage = Storage([0xA5; 256]);
+        let output = storage.0[2..].as_mut_ptr().cast::<ScreenshotResult>();
+        assert_ne!(screenshot(storage.0[1..].as_mut_ptr().cast(), || unreachable!()), 0);
+        assert_ne!(screenshot(output, || Err(PhotoError::Timeout)), 0);
+        assert_ne!(screenshot(output, || Ok("x".repeat(250))), 0);
+        assert_eq!(storage.0, [0xA5; 256]);
+        assert_eq!(screenshot(output, || Ok("photo".into())), 0);
+        assert_eq!(&storage.0[..8], b"\xa5\xa5photo\0");
+        assert!(storage.0[8..252].iter().all(|&b| b == 0));
+        assert_eq!(&storage.0[252..], &[1, 0, 0xA5, 0xA5]);
+    }
 }
 
 static HDR_VTABLE: Methods<5> = Methods([

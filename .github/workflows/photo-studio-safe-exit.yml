@@ -1,0 +1,102 @@
+name: Photo Studio Windows experiment
+
+on:
+  push:
+    branches: [feature/photo-studio-safe-exit]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: photo-studio-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    if: github.ref == 'refs/heads/feature/photo-studio-safe-exit'
+    runs-on: windows-2025
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --global pnpm@11.21.0
+      - run: .\scripts\tests\build-release.ps1
+      - run: .\scripts\check.ps1
+
+  package:
+    if: github.ref == 'refs/heads/feature/photo-studio-safe-exit'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --global pnpm@11.21.0
+      - run: .\scripts\build-release.ps1 -SkipInstaller
+      - name: Name the portable ZIP and record its SHA-256
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $commit = $env:GITHUB_SHA
+          $zip = "vodka-win64-photo-exit-$($commit.Substring(0, 12)).zip"
+          New-Item -ItemType Directory -Path experimental | Out-Null
+          Move-Item dist\vodka-win64.zip "experimental\$zip"
+          $hash = (Get-FileHash -Algorithm SHA256 "experimental\$zip").Hash.ToLowerInvariant()
+          $original = (Get-Content dist\SHA256SUMS.txt | Select-String '  vodka-win64.zip$').Line.Split(' ')[0]
+          if ($hash -ne $original) { throw 'Packaged ZIP hash disagrees with upstream build metadata.' }
+          "$hash  $zip" | Set-Content -Encoding ascii "experimental\$zip.sha256"
+          Get-Content "experimental\$zip.sha256" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photo-studio-win64
+          path: experimental/*
+          if-no-files-found: error
+
+  prerelease:
+    if: github.ref == 'refs/heads/feature/photo-studio-safe-exit' && github.repository == 'kartincev057-byte/VODKA-Research'
+    needs: [checks, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: photo-studio-win64
+          path: experimental
+      - name: Publish the tested experimental Windows build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd experimental && sha256sum --check ./*.sha256)
+          tag="v0.7.1-photo-exit-experimental.${GITHUB_SHA:0:12}"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release view "$tag" --json url --jq .url
+            exit 0
+          fi
+          notes="$(mktemp)"
+          {
+            echo "Source and build commit: `$GITHUB_SHA`"
+            echo
+            echo "Windows checks: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            cat docs/photo-studio-safe-exit.md
+          } > "$notes"
+          gh release create "$tag" experimental/* --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "VODKA 0.7.1 Photo Studio + Safe Exit (experimental)" --notes-file "$notes"

@@ -668,12 +668,31 @@ test('aircraft bindings match F10 defaults and have translated controls', async 
   }
 })
 
+const experimentalPhotoMessages = new Set([
+  'Open Photos',
+  'Photos Folder',
+  'Photos',
+  'Leave blank to save PNGs in the data directory under photos.',
+  'Photo Studio capture (experimental)',
+  'Enables SDR PNG capture from the in-game Photo Studio button.',
+])
+
+test('experimental photo controls use Russian and fall back to English', async () => {
+  await setLanguage('ru', null)
+  for (const key of experimentalPhotoMessages) assert.notEqual(t(key), key)
+  await setLanguage('en', null)
+  for (const key of experimentalPhotoMessages) assert.equal(t(key), key)
+  await setLanguage('de', null)
+  for (const key of experimentalPhotoMessages) assert.equal(t(key), key)
+})
+
 test('catalogs cover launcher controls, messages and runtime descriptions', async () => {
   const required = requiredMessages()
   const tokens = text => (text.match(/\{\d+\}|<\/?[a-z]+>/gi) ?? []).sort()
   for (const code of languages) {
     const catalog = (await import('../src/locales/' + code + '.ts')).default
-    assert.deepEqual(required.filter(key => !Object.hasOwn(catalog, key) || !catalog[key].trim()), [], code)
+    assert.deepEqual(required.filter(key => (code === 'ru' || !experimentalPhotoMessages.has(key)) &&
+      (!Object.hasOwn(catalog, key) || !catalog[key].trim())), [], code)
     for (const [source, text] of Object.entries(catalog)) {
       assert.deepEqual(tokens(text), tokens(source), code + ' ' + source)
     }

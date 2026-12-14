@@ -34,6 +34,7 @@ pub struct Paths {
     pub data_dir: PathBuf,
     pub cache_dir: PathBuf,
     pub bindings: PathBuf,
+    pub photos_dir: PathBuf,
     pub shader_replace: PathBuf,
     /// Extra mods folder (`LARP_MODS_DIR`), searched before `mods` beside vodka.exe.
     pub mods_dir: PathBuf,
@@ -97,6 +98,7 @@ pub struct LaunchOptions {
     pub hide_pipeline_banner: bool,
     pub auto_minimize: bool,
     pub game_language: String,
+    pub photo_studio: bool,
     pub ultrawide: bool,
     pub disable_native_mods: bool,
     pub allow_tearing: bool,
@@ -137,6 +139,7 @@ impl Default for LaunchOptions {
             hide_pipeline_banner: false,
             auto_minimize: true,
             game_language: "auto".into(),
+            photo_studio: false,
             ultrawide: false,
             disable_native_mods: false,
             allow_tearing: true,
@@ -279,6 +282,7 @@ impl Config {
                 cache_dir,
                 shader_replace: from_env("LARP_SHADER_REPLACE").unwrap_or_default(),
                 mods_dir: PathBuf::new(),
+                photos_dir: PathBuf::new(),
             },
             ..Self::default()
         }
@@ -518,6 +522,11 @@ pub fn validate_path(key: &str, path: &Path) -> Result<()> {
         }
         "cacheDir" => {
             writable_dir(path)?;
+        }
+        "photosDir" => {
+            if !path.as_os_str().is_empty() {
+                writable_dir(path)?;
+            }
         }
         "modsDir" => {
             ensure!(
